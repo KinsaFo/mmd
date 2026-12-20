@@ -82,6 +82,12 @@ class SceneEngine @Inject constructor(private val store: SceneStore) {
 
     fun markDirty() { dirty = true }
 
+    fun morphList(modelId: Int): List<Pair<Int, String>> =
+        models.firstOrNull { it.id == modelId }?.morphNames?.mapIndexed { i, n -> i to n } ?: emptyList()
+    fun setMorph(modelId: Int, index: Int, w: Float) { models.firstOrNull { it.id == modelId }?.setMorphWeight(index, w); dirty = true }
+    fun clearMorphs(modelId: Int) { models.firstOrNull { it.id == modelId }?.clearMorphWeights(); dirty = true }
+    fun resetPhysics() { for (m in models) m.resetPhysics(); dirty = true }
+
     private fun recomputeLast() {
         var last = cameraTrack?.frames?.lastOrNull() ?: 0
         for (m in models) m.motion?.let { last = max(last, it.lastFrame) }
@@ -117,7 +123,7 @@ class SceneEngine @Inject constructor(private val store: SceneStore) {
 
     private fun advance(s: SceneState): SceneState {
         if (!s.playing || s.lastFrame <= 0) return s
-        var f = s.frame + FRAMES_PER_TICK
+        var f = s.frame + FRAMES_PER_TICK * s.speed
         var playing = true
         if (f >= s.lastFrame) {
             if (s.loop) f = 0f else { f = s.lastFrame.toFloat(); playing = false }
@@ -131,7 +137,7 @@ class SceneEngine @Inject constructor(private val store: SceneStore) {
         val jumped = lastEval.isNaN() || abs(frame - lastEval) > 1.01f
         if (!s.playing && frame == lastEval && !dirty) return
         dirty = false
-        val simulate = s.playing && !jumped && s.physicsEnabled
+        val simulate = s.playing && !jumped && s.physicsEnabled && s.speed >= 0.5f
         for (m in models) m.evaluate(frame, simulate)
         val cam = cameraTrack
         if (cam != null && s.cameraMode == CameraMode.MOTION) {

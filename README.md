@@ -22,6 +22,10 @@ physics/ (Verlet) · engine/ (SceneState, 60 Hz loop, import) · render/ (GLES30
 
 Data flow: UI -> ViewModel -> SceneStore (SceneState) <- game-loop thread -> immutable pose snapshots -> GL thread.
 
+## Controls
+Top bar: + Model, Motion, Music (synced to the timeline), Models, Face (expression sliders), Settings (loop, outline, physics, ground shadow, speed, light, FOV, reset physics), Photo (saves a PNG to Pictures/MikuMikuAndroid).
+Timeline: Play/Pause, -1/+1 frame, scrub, camera mode.
+
 ## Tests
 `./gradlew test` (sample files are in `app/src/main/assets/samples`). To verify the real MMD PMD models:
 `MMD_DIR=/path/to/MikuMikuDanceE_v932x64 ./gradlew test`

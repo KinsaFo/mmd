@@ -41,6 +41,10 @@ data class SceneState(
     val selectedModelId: Int? = null,
     val physicsEnabled: Boolean = true,
     val outline: Boolean = true,
+    val groundShadow: Boolean = true,
+    val speed: Float = 1f,
+    val lightYaw: Float = -0.38f,      // direction the light travels: x = sin(yaw)cos(pitch), y = sin(pitch), z = cos(yaw)cos(pitch)
+    val lightPitch: Float = -0.64f,
     val loading: Boolean = false,
     val message: String? = null,
 )

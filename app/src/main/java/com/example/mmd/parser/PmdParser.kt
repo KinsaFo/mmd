@@ -153,6 +153,7 @@ class PmdParser @Inject constructor() {
             var flags = 0
             if (m.diffuse.w < 0.9999f) flags = flags or 0x01
             if (m.edge) flags = flags or 0x10
+            if (m.diffuse.w >= 0.9999f) flags = flags or 0x02
             val mat = PmxMaterial("mat$i", "", m.diffuse, m.spec, m.power, m.amb, flags, Vec4(0f, 0f, 0f, 1f), 1f,
                 t, s, mode, shared, toonIdx, "", offset, m.count)
             offset += m.count

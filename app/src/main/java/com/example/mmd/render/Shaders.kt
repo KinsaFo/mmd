@@ -16,6 +16,8 @@ uniform mat4 uView;
 uniform sampler2D uBones;   // 4 texels (matrix columns) per row, one row per bone
 uniform int uEdge;
 uniform float uEdgeWidth;
+uniform int uShadow;
+uniform mat4 uShadowMat;
 out vec2 vUv;
 out vec3 vN;
 out vec3 vVN;
@@ -36,6 +38,7 @@ void main() {
     }
     n = normalize(n);
     if (uEdge == 1) p.xyz += n * uEdgeWidth;
+    if (uShadow == 1) p = uShadowMat * p;
     vWP = p.xyz; vN = n; vVN = mat3(uView) * n; vUv = aUv;
     gl_Position = uVP * p;
 }"""
@@ -60,9 +63,11 @@ uniform float uSpecPow;
 uniform vec3 uLightDir;
 uniform vec3 uEye;
 uniform int uEdge;
+uniform int uShadow;
 uniform vec4 uEdgeColor;
 out vec4 oColor;
 void main() {
+    if (uShadow == 1) { oColor = vec4(0.0, 0.0, 0.0, 0.4); return; }
     if (uEdge == 1) { oColor = uEdgeColor; return; }
     // MMD default light (154/255 = 0.6): colour = saturate(diffuse * 0.6 + ambient), then texture, sphere, toon.
     vec4 base = vec4(min(uDiffuse.rgb * 0.6 + uAmbient, vec3(1.0)), uDiffuse.a);

@@ -26,6 +26,11 @@ class ModelInstance(val id: Int, val name: String, val model: PmxModel, val dir:
     @Volatile var skin: FloatArray = FloatArray(model.bones.size.coerceAtLeast(1) * 16).also { identity(it) }; private set
     @Volatile var morphPositions: FloatArray? = null; private set
 
+    val morphNames: List<String> get() = morphs.names
+    fun setMorphWeight(index: Int, w: Float) { if (index in morphs.manual.indices) morphs.manual[index] = w }
+    fun clearMorphWeights() { morphs.manual.fill(Float.NaN) }
+    fun resetPhysics() { physicsStale = true }
+
     fun setMotion(m: VmdMotion?, label: String?) {
         motion = m; motionName = label
         pose.bindMotion(m)

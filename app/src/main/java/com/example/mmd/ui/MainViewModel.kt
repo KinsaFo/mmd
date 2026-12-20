@@ -1,6 +1,10 @@
 package com.example.mmd.ui
 
+import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaPlayer
+import android.provider.MediaStore
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,8 +34,11 @@ class MainViewModel @Inject constructor(
 ) : ViewModel() {
 
     val state = store.state
+    private var player: MediaPlayer? = null
 
-    init { engine.start() }
+    init { engine.start(); startAudioSync() }
+
+    override fun onCleared() { player?.release(); player = null; super.onCleared() }
 
     fun setActive(active: Boolean) = engine.setActive(active)
 
@@ -81,6 +88,82 @@ class MainViewModel @Inject constructor(
     }
 
     fun toggleOutline() = store.update { it.copy(outline = !it.outline) }
+    // ------------------------------------------------------------ music
+
+    fun loadAudio(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val mp = MediaPlayer()
+                mp.setDataSource(ctx, uri)
+                mp.prepare()
+                player?.release(); player = mp
+                say("Music loaded (${mp.duration / 1000}s)")
+            } catch (t: Throwable) { say("Music load failed: ${t.message ?: t.javaClass.simpleName}") }
+        }
+    }
+
+    /** Keeps the MediaPlayer in step with the timeline (30 fps frames -> milliseconds). */
+    private fun startAudioSync() {
+        viewModelScope.launch {
+            var wasPlaying = false
+            var lastFrame = 0f
+            store.state.collect { s ->
+                val mp = player
+                if (mp != null) try {
+                    val ms = (s.frame / 30f * 1000f).toInt()
+                    if (s.speed != 1f || !s.playing) {
+                        if (mp.isPlaying) mp.pause()
+                        if (!s.playing && abs(s.frame - lastFrame) > 0.5f) mp.seekTo(ms)
+                    } else if (!wasPlaying) {
+                        mp.seekTo(ms); mp.start()
+                    } else if (abs(ms - mp.currentPosition) > 250) {
+                        mp.seekTo(ms)
+                        if (!mp.isPlaying) mp.start()
+                    }
+                } catch (_: IllegalStateException) { }
+                wasPlaying = s.playing && s.speed == 1f
+                lastFrame = s.frame
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ extra controls
+
+    fun stepFrame(d: Int) {
+        store.update { it.copy(playing = false, frame = (it.frame.toInt() + d).toFloat().coerceIn(0f, it.lastFrame.toFloat())) }
+        engine.markDirty()
+    }
+    fun setSpeed(v: Float) = store.update { it.copy(speed = v) }
+    fun toggleShadow() = store.update { it.copy(groundShadow = !it.groundShadow) }
+    fun setLightYaw(v: Float) = store.update { it.copy(lightYaw = v) }
+    fun setLightPitch(v: Float) = store.update { it.copy(lightPitch = v) }
+    fun setFov(v: Float) = store.update { it.copy(camera = it.camera.copy(fovDeg = v)) }
+    fun resetPhysics() = engine.resetPhysics()
+
+    fun morphList(id: Int?): List<Pair<Int, String>> = if (id == null) emptyList() else engine.morphList(id)
+    fun setMorph(id: Int, index: Int, w: Float) = engine.setMorph(id, index, w)
+    fun clearMorphs(id: Int) = engine.clearMorphs(id)
+
+    /** Saves the next rendered frame to Pictures/MikuMikuAndroid. */
+    fun capture() {
+        renderer.requestCapture { bmp ->
+            viewModelScope.launch(Dispatchers.IO) {
+                try { saveBitmap(bmp); say("Saved to Pictures/MikuMikuAndroid") }
+                catch (t: Throwable) { say("Save failed: ${t.message ?: t.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    private fun saveBitmap(bmp: Bitmap) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "MMD_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MikuMikuAndroid")
+        }
+        val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Cannot create image")
+        ctx.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     fun togglePhysics() { store.update { it.copy(physicsEnabled = !it.physicsEnabled) }; engine.markDirty() }
 
     fun loadMotion(uri: Uri) {

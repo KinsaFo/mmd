@@ -7,12 +7,15 @@ import com.example.mmd.engine.SceneEngine
 import com.example.mmd.engine.SceneStore
 import com.example.mmd.math.M4
 import com.example.mmd.math.eulerRotate
+import android.graphics.Bitmap
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Render thread. Reads only SceneState (camera) and the engine's immutable pose snapshots;
@@ -32,6 +35,13 @@ class GlRenderer @Inject constructor(
     private var gridCount = 0
     private val toonIds = IntArray(10)
     private var aspect = 1f
+    private var surfW = 1
+    private var surfH = 1
+    private val shadowMat = FloatArray(16)
+    @Volatile private var captureCb: ((Bitmap) -> Unit)? = null
+
+    /** The next rendered frame is read back and handed to cb (on the GL thread). */
+    fun requestCapture(cb: (Bitmap) -> Unit) { captureCb = cb }
 
     private val proj = FloatArray(16); private val view = FloatArray(16); private val vp = FloatArray(16)
     private val v3 = FloatArray(3)
@@ -64,11 +74,13 @@ class GlRenderer @Inject constructor(
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES30.glViewport(0, 0, width, height)
         aspect = width.toFloat() / height.coerceAtLeast(1)
+        surfW = width; surfH = height
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        val cam = store.state.value.camera
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT or GLES30.GL_STENCIL_BUFFER_BIT)
+        val st = store.state.value
+        val cam = st.camera
         val dist = if (abs(cam.distance) < 0.5f) -0.5f else cam.distance
 
         v3[0] = 0f; v3[1] = 0f; v3[2] = dist
@@ -96,11 +108,48 @@ class GlRenderer @Inject constructor(
         GLES30.glUniformMatrix4fv(p.u("uVP"), 1, false, vp, 0)
         GLES30.glUniformMatrix4fv(p.u("uView"), 1, false, view, 0)
         GLES30.glUniform1i(p.u("uTex"), 0); GLES30.glUniform1i(p.u("uBones"), 1); GLES30.glUniform1i(p.u("uSph"), 2); GLES30.glUniform1i(p.u("uToon"), 3)
-        GLES30.glUniform3f(p.u("uLightDir"), -0.3f, -0.6f, 0.75f)   // shines toward +Z (model front is -Z)
+        val cp = cos(st.lightPitch)
+        val lx = sin(st.lightYaw) * cp; val ly = sin(st.lightPitch).coerceAtMost(-0.05f); val lz = cos(st.lightYaw) * cp
+        GLES30.glUniform3f(p.u("uLightDir"), lx, ly, lz)   // direction the light travels (model front is -Z)
         GLES30.glUniform3f(p.u("uEye"), ex, ey, ez)
         val edgeScale = abs(dist) * 0.0008f
-        val outline = store.state.value.outline
+        val outline = st.outline
+
+        if (st.groundShadow) {
+            // planar projection onto y = 0 along the light; stencil keeps overlapping parts from darkening twice
+            java.util.Arrays.fill(shadowMat, 0f)
+            shadowMat[0] = 1f; shadowMat[10] = 1f; shadowMat[15] = 1f
+            shadowMat[4] = -lx / ly; shadowMat[6] = -lz / ly; shadowMat[5] = 0f; shadowMat[13] = 0.03f
+            GLES30.glEnable(GLES30.GL_STENCIL_TEST)
+            GLES30.glStencilFunc(GLES30.GL_EQUAL, 0, 0xFF)
+            GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_INCR)
+            GLES30.glUniform1i(p.u("uShadow"), 1)
+            GLES30.glUniformMatrix4fv(p.u("uShadowMat"), 1, false, shadowMat, 0)
+            for (inst in live) if (inst.visible) gpu[inst.id]?.drawShadow(p)
+            GLES30.glUniform1i(p.u("uShadow"), 0)
+            GLES30.glDisable(GLES30.GL_STENCIL_TEST)
+        }
+
         for (inst in live) if (inst.visible) gpu[inst.id]?.draw(p, edgeScale, outline)
+
+        captureCb?.let { cb -> captureCb = null; cb(readFrame()) }
+    }
+
+    private fun readFrame(): Bitmap {
+        val w = surfW; val h = surfH
+        val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        buf.rewind()
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            val row = (h - 1 - y) * w            // GL rows are bottom-up
+            for (x in 0 until w) {
+                val r = buf.get().toInt() and 0xFF; val g = buf.get().toInt() and 0xFF
+                val b = buf.get().toInt() and 0xFF; buf.get()
+                px[row + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     private fun buildGrid() {

@@ -199,6 +199,9 @@ class MorphEvaluator(model: PmxModel) {
     private val base = model.mesh.positions
     private val vertexCount = model.mesh.vertexCount
     private val byName = HashMap<String, Int>().also { m -> morphs.forEachIndexed { i, mo -> m.putIfAbsent(mo.name, i) } }
+    val names: List<String> = morphs.map { it.name }
+    /** Manual slider values; NaN = follow the motion. Written from the UI thread, read by the game loop. */
+    val manual = FloatArray(morphs.size) { Float.NaN }
     private val w = FloatArray(morphs.size)
     private val prev = FloatArray(morphs.size)
 
@@ -206,6 +209,7 @@ class MorphEvaluator(model: PmxModel) {
         if (morphs.isEmpty()) return null
         w.fill(0f)
         motion?.morphs?.forEach { (name, track) -> byName[name]?.let { w[it] = Interp.sampleMorph(track, frame) } }
+        for (i in w.indices) if (!manual[i].isNaN()) w[i] = manual[i]
         if (w.contentEquals(prev)) return null
         w.copyInto(prev)
         val out = base.copyOf()

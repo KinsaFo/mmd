@@ -109,8 +109,10 @@ class GpuModel(private val inst: ModelInstance, private val sharedToon: IntArray
         return ids[0]
     }
 
-    fun draw(p: Program, edgeScale: Float, outline: Boolean = true) {
-        // morphs (vertex positions re-uploaded only when the snapshot changes)
+    private var lastSkin: FloatArray? = null
+
+    /** Uploads morph positions and skin matrices if they changed since the last call. */
+    private fun prepare() {
         val morph = inst.morphPositions
         if (morph !== lastMorph && morph != null) {
             lastMorph = morph
@@ -119,20 +121,39 @@ class GpuModel(private val inst: ModelInstance, private val sharedToon: IntArray
             fb.put(morph).position(0)
             GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, morph.size * 4, fb)
         }
-        // skin matrices -> texture (4 x boneCount, RGBA32F)
         val skin = inst.skin
         val rows = skin.size / 16
-        skinBuf.clear(); skinBuf.put(skin).position(0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, boneTex)
-        if (!boneTexAllocated) {
-            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, 4, rows, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, skinBuf)
-            boneTexAllocated = true
-        } else {
-            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 4, rows, GLES30.GL_RGBA, GLES30.GL_FLOAT, skinBuf)
+        if (skin !== lastSkin || !boneTexAllocated) {
+            lastSkin = skin
+            skinBuf.clear(); skinBuf.put(skin).position(0)
+            if (!boneTexAllocated) {
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, 4, rows, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, skinBuf)
+                boneTexAllocated = true
+            } else {
+                GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 4, rows, GLES30.GL_RGBA, GLES30.GL_FLOAT, skinBuf)
+            }
         }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
 
+    /** Flattened silhouette on the ground (caller sets uShadow / uShadowMat and the stencil state). */
+    fun drawShadow(p: Program) {
+        prepare()
+        GLES30.glBindVertexArray(vao)
+        GLES30.glFrontFace(GLES30.GL_CW)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glUniform1i(p.u("uEdge"), 0)
+        for (m in model.materials) {
+            if (m.indexCount == 0 || !m.groundShadow) continue
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.indexCount, GLES30.GL_UNSIGNED_INT, m.indexOffset * 4)
+        }
+        GLES30.glBindVertexArray(0)
+    }
+
+    fun draw(p: Program, edgeScale: Float, outline: Boolean = true) {
+        prepare()
         GLES30.glBindVertexArray(vao)
         GLES30.glFrontFace(GLES30.GL_CW)   // PMX triangles are clockwise (left-handed)
 
